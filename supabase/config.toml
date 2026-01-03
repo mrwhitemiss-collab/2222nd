@@ -1,1 +1,4 @@
 project_id = "ccvfihtatzvscpnqxnvl"
+
+[functions.youtube-comments]
+verify_jwt = false
