@@ -48,6 +48,7 @@ const Dashboard = () => {
   const [progress, setProgress] = useState(0);
   const [repliedCount, setRepliedCount] = useState(0);
   const [youtubeConnected, setYoutubeConnected] = useState(false);
+  const [connectingYoutube, setConnectingYoutube] = useState(false);
   const [delaySeconds, setDelaySeconds] = useState(7);
   const navigate = useNavigate();
   const { toast } = useToast();
@@ -61,6 +62,9 @@ const Dashboard = () => {
       }
       setUser(session.user);
       setLoading(false);
+      
+      // Check YouTube connection status
+      checkYoutubeConnection(session.user.id);
     };
 
     checkAuth();
@@ -76,17 +80,116 @@ const Dashboard = () => {
     return () => subscription.unsubscribe();
   }, [navigate]);
 
+  // Handle OAuth callback
+  useEffect(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const code = urlParams.get("code");
+    
+    if (code && user) {
+      handleOAuthCallback(code);
+    }
+  }, [user]);
+
+  const checkYoutubeConnection = async (userId: string) => {
+    try {
+      const { data } = await supabase.functions.invoke("youtube-oauth", {
+        body: { action: "checkConnection", userId },
+      });
+      setYoutubeConnected(data?.connected || false);
+    } catch (error) {
+      console.error("Error checking YouTube connection:", error);
+    }
+  };
+
+  const handleOAuthCallback = async (code: string) => {
+    if (!user) return;
+    
+    setConnectingYoutube(true);
+    try {
+      const redirectUri = `${window.location.origin}/dashboard`;
+      
+      const { data, error } = await supabase.functions.invoke("youtube-oauth", {
+        body: { 
+          action: "exchangeCode", 
+          code, 
+          redirectUri,
+          userId: user.id 
+        },
+      });
+
+      if (error) throw error;
+
+      // Clear the code from URL
+      window.history.replaceState({}, document.title, "/dashboard");
+      
+      setYoutubeConnected(true);
+      toast({
+        title: "YouTube Connected!",
+        description: "You can now reply to comments",
+      });
+    } catch (error: any) {
+      toast({
+        title: "Connection Failed",
+        description: error.message || "Could not connect YouTube account",
+        variant: "destructive",
+      });
+    } finally {
+      setConnectingYoutube(false);
+    }
+  };
+
   const handleSignOut = async () => {
     await supabase.auth.signOut();
     navigate("/");
   };
 
-  const connectYouTube = () => {
-    toast({
-      title: "YouTube Connection Required",
-      description: "You need to set up Google OAuth credentials first. Check the setup guide.",
-      variant: "destructive",
-    });
+  const connectYouTube = async () => {
+    if (!user) return;
+    
+    setConnectingYoutube(true);
+    try {
+      const redirectUri = `${window.location.origin}/dashboard`;
+      
+      const { data, error } = await supabase.functions.invoke("youtube-oauth", {
+        body: { action: "getAuthUrl", redirectUri },
+      });
+
+      if (error) throw error;
+      
+      // Redirect to Google OAuth
+      window.location.href = data.authUrl;
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: error.message || "Could not initiate YouTube connection",
+        variant: "destructive",
+      });
+      setConnectingYoutube(false);
+    }
+  };
+
+  const disconnectYouTube = async () => {
+    if (!user) return;
+    
+    try {
+      const { error } = await supabase.functions.invoke("youtube-oauth", {
+        body: { action: "disconnect", userId: user.id },
+      });
+
+      if (error) throw error;
+      
+      setYoutubeConnected(false);
+      toast({
+        title: "Disconnected",
+        description: "YouTube account has been disconnected",
+      });
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: error.message || "Could not disconnect YouTube account",
+        variant: "destructive",
+      });
+    }
   };
 
   const extractVideoId = (url: string): string | null => {
@@ -194,15 +297,17 @@ const Dashboard = () => {
       const comment = selectedComments[i];
       
       try {
-        const { error } = await supabase.functions.invoke("youtube-comments", {
+        const { data, error } = await supabase.functions.invoke("youtube-comments", {
           body: { 
             action: "reply", 
             commentId: comment.id, 
-            text: replyMessage 
+            text: replyMessage,
+            userId: user?.id 
           },
         });
 
         if (error) throw error;
+        if (data?.error) throw new Error(data.error);
 
         setComments((prev) =>
           prev.map((c) => (c.id === comment.id ? { ...c, replied: true } : c))
@@ -283,7 +388,14 @@ const Dashboard = () => {
                   </p>
                 </div>
               </div>
-              <Button onClick={connectYouTube} className="bg-youtube hover:bg-youtube/90">
+              <Button 
+                onClick={connectYouTube} 
+                className="bg-youtube hover:bg-youtube/90"
+                disabled={connectingYoutube}
+              >
+                {connectingYoutube ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : null}
                 Connect YouTube
               </Button>
             </CardContent>

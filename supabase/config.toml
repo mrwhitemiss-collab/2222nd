@@ -2,3 +2,6 @@ project_id = "ccvfihtatzvscpnqxnvl"
 
 [functions.youtube-comments]
 verify_jwt = false
+
+[functions.youtube-oauth]
+verify_jwt = false
